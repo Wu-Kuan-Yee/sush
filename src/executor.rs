@@ -18,7 +18,7 @@ impl Shell {
         self.run_script_inner(script, io, true)
     }
 
-    fn run_script_inner(
+    pub(crate) fn run_script_inner(
         &mut self,
         script: &Script,
         io: &ShellIo,
