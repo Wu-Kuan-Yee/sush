@@ -4,6 +4,7 @@
 //! execution can be tested independently and reused by the interactive and
 //! non-interactive front ends.
 
+pub mod arith;
 pub mod ast;
 pub mod error;
 pub mod glob;
