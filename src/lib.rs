@@ -6,7 +6,9 @@
 
 pub mod arith;
 pub mod ast;
+pub mod builtins;
 pub mod error;
+pub mod executor;
 pub mod expand;
 pub mod glob;
 pub mod io;

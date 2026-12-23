@@ -131,6 +131,8 @@ pub struct Shell {
     pub alias_stack: Vec<String>,
     /// Nesting level of function calls.
     pub function_depth: usize,
+    /// Nesting level of sourced files.
+    pub source_depth: usize,
     /// Process identifier of this shell.
     pub pid: u32,
 }
@@ -160,6 +162,7 @@ impl Shell {
             history_enabled: false,
             alias_stack: Vec::new(),
             function_depth: 0,
+            source_depth: 0,
             pid: std::process::id(),
         };
         shell.import_environment();
@@ -405,6 +408,48 @@ impl Shell {
     /// Remove a variable.
     pub fn unset_var(&mut self, name: &str) {
         self.vars.remove(&normalize_name(name));
+    }
+
+    /// Remove a variable from the exported environment while keeping its
+    /// value available to the shell.
+    pub fn unexport_var(&mut self, name: &str) {
+        if let Some(variable) = self.vars.get_mut(&normalize_name(name)) {
+            variable.exported = false;
+        }
+    }
+
+    /// Set a temporary variable for the duration of a command.
+    ///
+    /// Temporary assignments are exported so that external commands and
+    /// functions called by the command observe them. The returned value is
+    /// the previous variable definition, if any, for [`restore_var`].
+    ///
+    /// [`restore_var`]: Shell::restore_var
+    pub fn save_and_set_temp_var(&mut self, name: &str, value: String) -> Option<Variable> {
+        let key = normalize_name(name);
+        let previous = self.vars.get(&key).cloned();
+        self.vars.insert(
+            key,
+            Variable {
+                name: name.to_string(),
+                value,
+                exported: true,
+            },
+        );
+        previous
+    }
+
+    /// Restore a variable saved by [`Shell::save_and_set_temp_var`].
+    pub fn restore_var(&mut self, name: &str, previous: Option<Variable>) {
+        let key = normalize_name(name);
+        match previous {
+            Some(variable) => {
+                self.vars.insert(key, variable);
+            }
+            None => {
+                self.vars.remove(&key);
+            }
+        }
     }
 
     /// Iterate over exported variables in stable order.
