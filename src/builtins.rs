@@ -89,6 +89,11 @@ pub fn is_builtin(name: &str) -> bool {
     )
 }
 
+/// Return every builtin name known to the shell.
+pub fn builtin_names() -> impl Iterator<Item = &'static str> {
+    BUILTIN_HELP.iter().map(|(name, _)| *name)
+}
+
 /// Quote a string for display in a form that can be pasted back into Sush.
 pub fn quote_shell_word(value: &str) -> String {
     if value.is_empty() {

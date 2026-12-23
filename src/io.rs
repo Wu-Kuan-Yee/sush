@@ -89,7 +89,16 @@ impl ShellIo {
     pub fn stdin(&self) -> Result<Box<dyn Read>> {
         match &self.stdin {
             FdTarget::File(file) => Ok(Box::new(file.try_clone()?)),
-            FdTarget::Inherit(StdFd::Stdin) => Ok(Box::new(io::stdin())),
+            FdTarget::Inherit(StdFd::Stdin) => {
+                #[cfg(any(unix, windows))]
+                {
+                    Ok(Box::new(InheritedStdin))
+                }
+                #[cfg(not(any(unix, windows)))]
+                {
+                    Ok(Box::new(io::stdin()))
+                }
+            }
             FdTarget::Inherit(_) => Err(Error::message(
                 "standard input inherits a descriptor that cannot be read",
             )),
@@ -212,6 +221,16 @@ impl ShellIo {
             other => return Err(unsupported_fd(other)),
         }
         Ok(())
+    }
+}
+
+#[cfg(any(unix, windows))]
+struct InheritedStdin;
+
+#[cfg(any(unix, windows))]
+impl Read for InheritedStdin {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        platform::read_stdin(buffer)
     }
 }
 

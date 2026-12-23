@@ -1,10 +1,11 @@
 use std::env;
 use std::fs;
-use std::io::{self, ErrorKind, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
 
 use sush::error::{Control, Error};
 use sush::io::ShellIo;
+use sush::lineedit::{self, LineOutcome};
 use sush::parser;
 use sush::platform;
 use sush::shell::{self, Shell};
@@ -249,74 +250,42 @@ fn run_interactive(shell: &mut Shell, io: &ShellIo, no_rc: bool) -> i32 {
             return code;
         }
     }
-    let mut input = match io.stdin() {
-        Ok(input) => input,
-        Err(error) => {
-            eprintln!("sush: {error}");
-            return 1;
-        }
-    };
     let exit_code = loop {
-        print!("{}", shell::prompt(shell));
-        let _ = io::stdout().flush();
-        let line = match read_line_from(input.as_mut()) {
-            Ok(Some(line)) => line,
-            Ok(None) => {
-                println!();
-                break shell.last_status;
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => {
+        let prompt = shell::prompt(shell);
+        let line = match lineedit::read_line(&prompt, shell, true) {
+            Ok(LineOutcome::Line(line)) => line,
+            Ok(LineOutcome::Interrupted) => {
                 platform::clear_interrupt();
-                println!();
                 shell.last_status = 130;
                 continue;
             }
+            Ok(LineOutcome::Eof) => break shell.last_status,
             Err(error) => {
                 eprintln!("sush: {error}");
                 break 1;
             }
         };
-        if platform::interrupt_requested() {
-            platform::clear_interrupt();
-            println!();
-            shell.last_status = 130;
-            continue;
-        }
         let mut source = line;
         let script = loop {
             match parser::parse(&source) {
                 Ok(script) => break Some(script),
-                Err(Error::Incomplete(_)) => {
-                    print!("... ");
-                    let _ = io::stdout().flush();
-                    match read_line_from(input.as_mut()) {
-                        Ok(Some(more)) => {
-                            if platform::interrupt_requested() {
-                                platform::clear_interrupt();
-                                println!();
-                                shell.last_status = 130;
-                                break None;
-                            }
-                            source.push('\n');
-                            source.push_str(&more);
-                        }
-                        Ok(None) => {
-                            println!();
-                            break None;
-                        }
-                        Err(error) if error.kind() == ErrorKind::Interrupted => {
-                            platform::clear_interrupt();
-                            println!();
-                            shell.last_status = 130;
-                            break None;
-                        }
-                        Err(error) => {
-                            eprintln!("sush: {error}");
-                            shell.last_status = 1;
-                            break None;
-                        }
+                Err(Error::Incomplete(_)) => match lineedit::read_line("... ", shell, false) {
+                    Ok(LineOutcome::Line(more)) => {
+                        source.push('\n');
+                        source.push_str(&more);
                     }
-                }
+                    Ok(LineOutcome::Interrupted) => {
+                        platform::clear_interrupt();
+                        shell.last_status = 130;
+                        break None;
+                    }
+                    Ok(LineOutcome::Eof) => break None,
+                    Err(error) => {
+                        eprintln!("sush: {error}");
+                        shell.last_status = 1;
+                        break None;
+                    }
+                },
                 Err(error) => {
                     eprintln!("sush: {error}");
                     shell.last_status = error.status();
@@ -367,38 +336,6 @@ fn run_interactive(shell: &mut Shell, io: &ShellIo, no_rc: bool) -> i32 {
     };
     shell.save_history();
     exit_code
-}
-
-fn read_line_from(reader: &mut dyn Read) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
-    let mut buffer = [0u8; 1];
-    loop {
-        match reader.read(&mut buffer) {
-            Ok(0) => {
-                if bytes.is_empty() {
-                    return Ok(None);
-                }
-                break;
-            }
-            Ok(_) => {
-                let byte = buffer[0];
-                if byte == b'\n' {
-                    break;
-                }
-                if byte == b'\r' {
-                    continue;
-                }
-                bytes.push(byte);
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => {
-                if platform::interrupt_requested() {
-                    return Err(error);
-                }
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn run_startup_file(shell: &mut Shell, io: &ShellIo) -> Option<i32> {

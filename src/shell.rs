@@ -1,6 +1,6 @@
 //! Shell state: variables, functions, aliases, options, and process plumbing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -535,6 +535,63 @@ impl Shell {
         {
             self.find_program_unix(name)
         }
+    }
+
+    /// List command names found in `PATH` for interactive completion.
+    pub fn path_commands(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let Some(path) = self.get_var("PATH") else {
+            return names;
+        };
+        #[cfg(windows)]
+        {
+            let extensions = self.pathext();
+            for directory in path.split(';') {
+                let base = if directory.is_empty() {
+                    Path::new(".")
+                } else {
+                    Path::new(directory)
+                };
+                let Ok(entries) = fs::read_dir(base) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    let lower = file_name.to_ascii_lowercase();
+                    let matches_extension = extensions
+                        .iter()
+                        .any(|extension| lower.ends_with(&extension.to_ascii_lowercase()));
+                    if matches_extension && is_file(&entry.path()) {
+                        names.insert(file_name);
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            for directory in path.split(':') {
+                let base = if directory.is_empty() {
+                    Path::new(".")
+                } else {
+                    Path::new(directory)
+                };
+                let Ok(entries) = fs::read_dir(base) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    if !is_executable(&entry.path()) {
+                        continue;
+                    }
+                    let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    names.insert(file_name);
+                }
+            }
+        }
+        names
     }
 
     #[cfg(not(windows))]

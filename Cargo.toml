@@ -9,6 +9,12 @@ authors = ["gywu <wugy1999@gmail.com>"]
 keywords = ["shell", "cli", "cross-platform", "terminal"]
 categories = ["command-line-utilities", "os"]
 
+[dependencies]
+unicode-width = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lib]
 name = "sush"
 path = "src/lib.rs"

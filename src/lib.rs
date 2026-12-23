@@ -14,6 +14,7 @@ pub mod glob;
 pub mod io;
 pub mod jobs;
 pub mod lexer;
+pub mod lineedit;
 pub mod parser;
 pub mod platform;
 pub mod shell;
