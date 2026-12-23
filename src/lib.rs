@@ -4,8 +4,10 @@
 //! execution can be tested independently and reused by the interactive and
 //! non-interactive front ends.
 
+pub mod ast;
 pub mod error;
 pub mod lexer;
+pub mod parser;
 
 /// The version of this Sush build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
