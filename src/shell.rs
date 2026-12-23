@@ -422,6 +422,24 @@ impl Shell {
             .unwrap_or_else(|| " \t\n".to_string())
     }
 
+    /// Return the short option letters for `$-`.
+    pub fn option_flags(&self) -> String {
+        let mut flags = String::new();
+        if self.options.errexit {
+            flags.push('e');
+        }
+        if self.options.nounset {
+            flags.push('u');
+        }
+        if self.options.xtrace {
+            flags.push('x');
+        }
+        if self.options.pipefail {
+            flags.push('p');
+        }
+        flags
+    }
+
     /// Load the interactive history file, if configured.
     pub fn load_history(&mut self) {
         if !self.history_enabled {

@@ -7,6 +7,7 @@
 pub mod arith;
 pub mod ast;
 pub mod error;
+pub mod expand;
 pub mod glob;
 pub mod io;
 pub mod jobs;

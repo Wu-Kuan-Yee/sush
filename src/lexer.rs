@@ -456,6 +456,7 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 b'`' => self.backtick(raw)?,
+                b'$' if self.peek(1) == Some(b'\'') => self.ansi_c_quoted(raw)?,
                 b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(raw)?,
                 b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(raw)?,
                 b'#' if self.at_comment_start() => {
@@ -515,6 +516,7 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 b'`' => self.backtick(raw)?,
+                b'$' if self.peek(1) == Some(b'\'') => self.ansi_c_quoted(raw)?,
                 b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(raw)?,
                 b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(raw)?,
                 b'}' => {
