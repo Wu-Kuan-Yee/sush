@@ -357,6 +357,7 @@ impl Shell {
         if matches!(io.stdin, FdTarget::Inherit(StdFd::Stdin)) {
             command.stdin(Stdio::null());
         }
+        platform::isolate_background(&mut command);
         let child = command
             .spawn()
             .map_err(|error| Error::message(format!("cannot start background job: {error}")))?;

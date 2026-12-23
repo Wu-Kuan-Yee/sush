@@ -1,11 +1,12 @@
 use std::env;
 use std::fs;
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 use sush::error::{Control, Error};
 use sush::io::ShellIo;
 use sush::parser;
+use sush::platform;
 use sush::shell::{self, Shell};
 
 const USAGE: &str = "\
@@ -19,6 +20,7 @@ Options:
   -c command        execute command
   -i                force interactive mode
   -s                read commands from standard input
+  --norc            do not read the interactive startup file
   -h, --help        show this help
   -V, --version     show version
 ";
@@ -35,6 +37,7 @@ fn run() -> i32 {
         .collect();
     let mut interactive = false;
     let mut stdin_mode = false;
+    let mut no_rc = false;
     let mut command: Option<String> = None;
     let mut script: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
@@ -64,6 +67,10 @@ fn run() -> i32 {
             }
             "-s" => {
                 stdin_mode = true;
+                index += 1;
+            }
+            "--norc" => {
+                no_rc = true;
                 index += 1;
             }
             "-h" | "--help" => {
@@ -153,7 +160,7 @@ fn run() -> i32 {
             Ok(shell) => shell,
             Err(error) => return report_startup_error(&error),
         };
-        return run_interactive(&mut shell, &io);
+        return run_interactive(&mut shell, &io, no_rc);
     }
 
     if let Some(source) = command {
@@ -233,23 +240,47 @@ fn report_execution_error(shell: &mut Shell, error: Error) -> i32 {
     }
 }
 
-fn run_interactive(shell: &mut Shell, io: &ShellIo) -> i32 {
-    let mut exit_code = shell.last_status;
-    loop {
+fn run_interactive(shell: &mut Shell, io: &ShellIo, no_rc: bool) -> i32 {
+    platform::install_interrupt_handler();
+    shell.load_history();
+    if !no_rc {
+        if let Some(code) = run_startup_file(shell, io) {
+            shell.save_history();
+            return code;
+        }
+    }
+    let mut input = match io.stdin() {
+        Ok(input) => input,
+        Err(error) => {
+            eprintln!("sush: {error}");
+            return 1;
+        }
+    };
+    let exit_code = loop {
         print!("{}", shell::prompt(shell));
         let _ = io::stdout().flush();
-        let mut line = String::new();
-        match io::stdin().read_line(&mut line) {
-            Ok(0) => {
+        let line = match read_line_from(input.as_mut()) {
+            Ok(Some(line)) => line,
+            Ok(None) => {
                 println!();
-                break;
+                break shell.last_status;
             }
-            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {
+                platform::clear_interrupt();
+                println!();
+                shell.last_status = 130;
+                continue;
+            }
             Err(error) => {
                 eprintln!("sush: {error}");
-                exit_code = 1;
-                break;
+                break 1;
             }
+        };
+        if platform::interrupt_requested() {
+            platform::clear_interrupt();
+            println!();
+            shell.last_status = 130;
+            continue;
         }
         let mut source = line;
         let script = loop {
@@ -258,14 +289,27 @@ fn run_interactive(shell: &mut Shell, io: &ShellIo) -> i32 {
                 Err(Error::Incomplete(_)) => {
                     print!("... ");
                     let _ = io::stdout().flush();
-                    let mut more = String::new();
-                    match io::stdin().read_line(&mut more) {
-                        Ok(0) => {
+                    match read_line_from(input.as_mut()) {
+                        Ok(Some(more)) => {
+                            if platform::interrupt_requested() {
+                                platform::clear_interrupt();
+                                println!();
+                                shell.last_status = 130;
+                                break None;
+                            }
+                            source.push('\n');
+                            source.push_str(&more);
+                        }
+                        Ok(None) => {
                             println!();
-                            shell.last_status = 2;
                             break None;
                         }
-                        Ok(_) => source.push_str(&more),
+                        Err(error) if error.kind() == ErrorKind::Interrupted => {
+                            platform::clear_interrupt();
+                            println!();
+                            shell.last_status = 130;
+                            break None;
+                        }
                         Err(error) => {
                             eprintln!("sush: {error}");
                             shell.last_status = 1;
@@ -283,16 +327,23 @@ fn run_interactive(shell: &mut Shell, io: &ShellIo) -> i32 {
         let Some(script) = script else {
             continue;
         };
+        if !source.trim().is_empty() {
+            for line in source.lines() {
+                if !line.trim().is_empty() {
+                    shell.history.push(line.to_string());
+                }
+            }
+        }
         if script.items.is_empty() {
             continue;
         }
         match shell.run_script(&script, io) {
             Ok(status) => shell.last_status = status,
             Err(Error::Control(Control::Exit(code))) => {
-                exit_code = code;
-                break;
+                break code;
             }
             Err(Error::Interrupted) => {
+                platform::clear_interrupt();
                 println!();
                 shell.last_status = 130;
             }
@@ -313,6 +364,81 @@ fn run_interactive(shell: &mut Shell, io: &ShellIo) -> i32 {
                 shell.last_status = error.status();
             }
         }
-    }
+    };
+    shell.save_history();
     exit_code
+}
+
+fn read_line_from(reader: &mut dyn Read) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 1];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => {
+                if bytes.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            Ok(_) => {
+                let byte = buffer[0];
+                if byte == b'\n' {
+                    break;
+                }
+                if byte == b'\r' {
+                    continue;
+                }
+                bytes.push(byte);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {
+                if platform::interrupt_requested() {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn run_startup_file(shell: &mut Shell, io: &ShellIo) -> Option<i32> {
+    let path = shell::rc_path()?;
+    let content = fs::read_to_string(&path).ok()?;
+    let content = strip_bom(&content);
+    let script = match parser::parse(content) {
+        Ok(script) => script,
+        Err(error) => {
+            eprintln!("sush: {}: {error}", path.display());
+            shell.last_status = error.status();
+            return None;
+        }
+    };
+    shell.source_depth += 1;
+    let result = shell.run_script(&script, io);
+    shell.source_depth -= 1;
+    match result {
+        Ok(_) => None,
+        Err(Error::Control(Control::Exit(code))) => Some(code),
+        Err(Error::Control(Control::Return(_))) => None,
+        Err(Error::Interrupted) => {
+            platform::clear_interrupt();
+            shell.last_status = 130;
+            None
+        }
+        Err(Error::Control(Control::Break(_))) => {
+            eprintln!("sush: break: only meaningful in a loop");
+            shell.last_status = 1;
+            None
+        }
+        Err(Error::Control(Control::Continue(_))) => {
+            eprintln!("sush: continue: only meaningful in a loop");
+            shell.last_status = 1;
+            None
+        }
+        Err(error) => {
+            eprintln!("sush: {error}");
+            shell.last_status = error.status();
+            None
+        }
+    }
 }

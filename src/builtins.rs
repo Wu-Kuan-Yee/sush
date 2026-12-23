@@ -32,6 +32,8 @@ pub fn dispatch(
         "eval" => builtin_eval(shell, args, io),
         "exit" => builtin_exit(shell, args, io),
         "export" => builtin_export(shell, args, io),
+        "history" => builtin_history(shell, args, io),
+        "jobs" => builtin_jobs(shell, args, io),
         "printf" => builtin_printf(args, io),
         "pwd" => builtin_pwd(io),
         "read" => builtin_read(shell, args, io),
@@ -43,6 +45,7 @@ pub fn dispatch(
         "type" => builtin_type(shell, args, io),
         "unalias" => builtin_unalias(shell, args, io),
         "unset" => builtin_unset(shell, args, io),
+        "wait" => builtin_wait(shell, args, io),
         "[" => builtin_test("[", args),
         _ => return None,
     };
@@ -66,6 +69,8 @@ pub fn is_builtin(name: &str) -> bool {
             | "eval"
             | "exit"
             | "export"
+            | "history"
+            | "jobs"
             | "printf"
             | "pwd"
             | "read"
@@ -78,6 +83,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "type"
             | "unalias"
             | "unset"
+            | "wait"
     )
 }
 
@@ -1667,6 +1673,122 @@ fn same_file(left: &str, right: &str) -> bool {
             _ => false,
         }
     }
+}
+
+fn builtin_jobs(shell: &mut Shell, args: &[String], io: &ShellIo) -> Result<i32> {
+    let mut long = false;
+    let mut pids_only = false;
+    for argument in args {
+        match argument.as_str() {
+            "-l" => long = true,
+            "-p" => pids_only = true,
+            other => return Err(Error::message(format!("jobs: `{other}`: invalid option"))),
+        }
+    }
+    let mut output = String::new();
+    for job in shell.jobs.iter_mut() {
+        job.poll();
+        if pids_only {
+            output.push_str(&format!("{}\n", job.pid));
+            continue;
+        }
+        let state = match job.status {
+            Some(code) => format!("Done({code})"),
+            None => "Running".to_string(),
+        };
+        if long {
+            output.push_str(&format!(
+                "[{}] {} {} {}\n",
+                job.id, job.pid, state, job.command
+            ));
+        } else {
+            output.push_str(&format!("[{}] {} {}\n", job.id, state, job.command));
+        }
+    }
+    write_stdout(io, &output)?;
+    Ok(0)
+}
+
+fn builtin_wait(shell: &mut Shell, args: &[String], io: &ShellIo) -> Result<i32> {
+    if args.is_empty() {
+        let jobs = std::mem::take(&mut shell.jobs);
+        for mut job in jobs {
+            if let Some(mut child) = job.child.take() {
+                let _ = child.wait();
+            }
+        }
+        return Ok(0);
+    }
+    let mut last_status = 0;
+    for spec in args {
+        let index = if let Some(rest) = spec.strip_prefix('%') {
+            let Ok(id) = rest.parse::<u32>() else {
+                write_stderr(io, &format!("sush: wait: {spec}: invalid job id\n"))?;
+                last_status = 1;
+                continue;
+            };
+            shell.jobs.iter().position(|job| job.id == id)
+        } else {
+            let Ok(pid) = spec.parse::<u32>() else {
+                write_stderr(io, &format!("sush: wait: {spec}: invalid pid\n"))?;
+                last_status = 1;
+                continue;
+            };
+            shell.jobs.iter().position(|job| job.pid == pid)
+        };
+        let Some(index) = index else {
+            write_stderr(
+                io,
+                &format!("sush: wait: {spec}: not a child of this shell\n"),
+            )?;
+            last_status = 127;
+            continue;
+        };
+        if let Some(mut child) = shell.jobs[index].child.take() {
+            let status = child.wait()?;
+            shell.jobs[index].status = Some(status.code().unwrap_or(1));
+        }
+        last_status = shell.jobs[index].status.unwrap_or(1);
+        shell.jobs.remove(index);
+    }
+    Ok(last_status)
+}
+
+fn builtin_history(shell: &mut Shell, args: &[String], io: &ShellIo) -> Result<i32> {
+    if args.is_empty() {
+        return write_history(shell, shell.history.len(), io);
+    }
+    match args[0].as_str() {
+        "-c" => {
+            shell.history.clear();
+            Ok(0)
+        }
+        "-w" => {
+            shell.save_history();
+            Ok(0)
+        }
+        "-r" => {
+            shell.history.clear();
+            shell.load_history();
+            Ok(0)
+        }
+        other => {
+            let count = other
+                .parse::<usize>()
+                .map_err(|_| Error::message(format!("history: `{other}`: invalid option")))?;
+            write_history(shell, count, io)
+        }
+    }
+}
+
+fn write_history(shell: &Shell, count: usize, io: &ShellIo) -> Result<i32> {
+    let start = shell.history.len().saturating_sub(count);
+    let mut output = String::new();
+    for (offset, entry) in shell.history[start..].iter().enumerate() {
+        output.push_str(&format!("{:5}  {}\n", start + offset + 1, entry));
+    }
+    write_stdout(io, &output)?;
+    Ok(0)
 }
 
 fn write_stderr(io: &ShellIo, text: &str) -> Result<()> {

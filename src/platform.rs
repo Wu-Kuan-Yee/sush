@@ -199,3 +199,37 @@ mod imp {
 }
 
 pub use imp::{duplicate_stdio, install_interrupt_handler};
+
+/// Place a background command in its own process group so that terminal
+/// interrupt characters do not reach it.
+///
+/// This is a no-op on platforms without process groups.
+pub fn isolate_background(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        extern "C" {
+            fn setpgid(pid: i32, pgid: i32) -> i32;
+        }
+
+        // SAFETY: the closure runs in the child between fork and exec and
+        // calls only the async-signal-safe `setpgid` function.
+        unsafe {
+            command.pre_exec(|| {
+                let _ = setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = command;
+    }
+}
