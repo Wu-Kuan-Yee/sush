@@ -435,6 +435,62 @@ impl<'a> Lexer<'a> {
 
     fn dollar_paren(&mut self, raw: &mut Vec<u8>) -> Result<()> {
         let start = self.pos;
+        if self.bytes.get(start + 2) == Some(&b'(') {
+            // `$((...))` is arithmetic expansion. Parentheses are balanced
+            // with the regular scanner because the contents are not shell
+            // commands.
+            let mut scratch = Vec::new();
+            self.scan_balanced_dollar_paren(&mut scratch)?;
+            let end = self.pos;
+            raw.extend_from_slice(&self.bytes[start..end]);
+            return Ok(());
+        }
+
+        // For command substitution, try each unquoted `)` candidate and keep
+        // the first one whose preceding text is a complete command list.
+        // This lets constructs such as `case` patterns, where `)` is part of
+        // the syntax, appear inside `$(...)` without confusing the scanner.
+        let content_start = start + 2;
+        let input = self.input;
+        if content_start > input.len() {
+            return Err(Error::Incomplete(format!(
+                "unterminated command substitution starting on line {}",
+                self.line_at(start)
+            )));
+        }
+        let mut search = content_start;
+        while let Some(relative) = input[search..].find(')') {
+            let candidate = search + relative;
+            let fragment = &input[content_start..=candidate];
+            let closes = match lex(fragment) {
+                Ok(tokens) => tokens
+                    .last()
+                    .map(|token| {
+                        token.end == fragment.len()
+                            && matches!(token.kind, TokenKind::Operator(Operator::RParen))
+                    })
+                    .unwrap_or(false),
+                Err(_) => false,
+            };
+            if closes {
+                let content = &input[content_start..candidate];
+                if crate::parser::parse(content).is_ok() {
+                    let end = candidate + 1;
+                    raw.extend_from_slice(&self.bytes[start..end]);
+                    self.pos = end;
+                    return Ok(());
+                }
+            }
+            search = candidate + 1;
+        }
+        Err(Error::Incomplete(format!(
+            "unterminated command substitution starting on line {}",
+            self.line_at(start)
+        )))
+    }
+
+    fn scan_balanced_dollar_paren(&mut self, raw: &mut Vec<u8>) -> Result<()> {
+        let start = self.pos;
         raw.extend_from_slice(b"$(");
         self.pos += 2;
         let mut depth = 1usize;
@@ -790,6 +846,18 @@ mod tests {
         assert_eq!(
             words("echo $(echo $(date))"),
             vec!["echo", "$(echo $(date))"]
+        );
+    }
+
+    #[test]
+    fn keeps_case_patterns_inside_command_substitution() {
+        assert_eq!(
+            words("echo $(case x in a) echo yes;; esac) done"),
+            vec!["echo", "$(case x in a) echo yes;; esac)", "done"]
+        );
+        assert_eq!(
+            words("echo \"$(case x in a) echo yes;; esac)\""),
+            vec!["echo", "\"$(case x in a) echo yes;; esac)\""]
         );
     }
 

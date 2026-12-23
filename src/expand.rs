@@ -408,9 +408,9 @@ impl Shell {
         };
         match next {
             '(' => {
-                let end = skip_dollar_paren(chars, index)
-                    .ok_or_else(|| Error::message("unterminated expansion"))?;
                 if chars.get(index + 2) == Some(&'(') {
+                    let end = skip_dollar_paren(chars, index)
+                        .ok_or_else(|| Error::message("unterminated expansion"))?;
                     if end < index + 5 {
                         return Err(Error::message("arithmetic: invalid expression"));
                     }
@@ -418,12 +418,14 @@ impl Shell {
                     let expanded = self.expand_fragment_string(content, io)?;
                     let value = arith::evaluate(&expanded, self)?;
                     append_value(builder, &value.to_string(), quoted);
+                    Ok(end)
                 } else {
+                    let end = find_command_substitution_end(chars, index)?;
                     let source: String = chars[index + 2..end - 1].iter().collect();
                     let output = self.capture_command_substitution(&source, io)?;
                     append_value(builder, &output, quoted);
+                    Ok(end)
                 }
-                Ok(end)
             }
             '{' => self.expand_braced(chars, index, io, builder, quoted),
             '\'' if !quoted => {
@@ -929,6 +931,39 @@ fn skip_backtick(chars: &[char], start: usize) -> Option<usize> {
         }
     }
     None
+}
+
+fn find_command_substitution_end(chars: &[char], dollar: usize) -> Result<usize> {
+    let content_start = dollar + 2;
+    let mut search = content_start;
+    while search < chars.len() {
+        let Some(relative) = chars[search..].iter().position(|ch| *ch == ')') else {
+            break;
+        };
+        let candidate = search + relative;
+        let fragment: String = chars[content_start..=candidate].iter().collect();
+        let closes = match crate::lexer::lex(&fragment) {
+            Ok(tokens) => tokens
+                .last()
+                .map(|token| {
+                    token.end == fragment.len()
+                        && matches!(
+                            token.kind,
+                            crate::lexer::TokenKind::Operator(crate::lexer::Operator::RParen)
+                        )
+                })
+                .unwrap_or(false),
+            Err(_) => false,
+        };
+        if closes {
+            let content: String = chars[content_start..candidate].iter().collect();
+            if crate::parser::parse(&content).is_ok() {
+                return Ok(candidate + 1);
+            }
+        }
+        search = candidate + 1;
+    }
+    Err(Error::message("unterminated command substitution"))
 }
 
 fn skip_ansi_c(chars: &[char], start: usize) -> Option<usize> {

@@ -515,6 +515,28 @@ fn runs_script_files_and_standard_input() {
 }
 
 #[test]
+fn parses_complex_command_substitutions() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.run(
+        r#"x=$(case abc in a*) echo one;; *) echo other;; esac)
+echo "$x"
+echo "$(echo "a)b")"
+echo "$(echo "a)b" # ) is inside a comment
+)"
+echo "$( (echo nested) )"
+y=${missing:-$(echo fallback)}
+echo "$y"
+f() { echo function-inside; }
+echo "$(f)""#,
+    );
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        "one\na)b\na)b\nnested\nfallback\nfunction-inside\n"
+    );
+}
+
+#[test]
 fn prints_help_and_program_version() {
     let version = Command::new(BIN).arg("--version").output().unwrap();
     assert_success(&version);
