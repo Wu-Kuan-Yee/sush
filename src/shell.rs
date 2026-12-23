@@ -659,6 +659,7 @@ fn is_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 fn is_executable(path: &Path) -> bool {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
