@@ -14,6 +14,26 @@ pub fn parse(input: &str) -> Result<Script> {
     parser.parse_program()
 }
 
+/// Parse source that must contain exactly one plain command.
+///
+/// This is used when restoring function bodies from the state passed to an
+/// internal child shell.
+pub fn parse_single_command(input: &str) -> Result<Command> {
+    let script = parse(input)?;
+    if script.items.len() != 1 {
+        return Err(Error::syntax("expected exactly one command"));
+    }
+    let item = &script.items[0];
+    if item.background
+        || !item.chain.rest.is_empty()
+        || item.chain.first.negated
+        || item.chain.first.stages.len() != 1
+    {
+        return Err(Error::syntax("expected exactly one plain command"));
+    }
+    Ok(item.chain.first.stages[0].clone())
+}
+
 struct Parser<'a> {
     input: &'a str,
     tokens: Vec<Token>,
@@ -710,7 +730,7 @@ fn split_assignment(raw: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(first) if first == '_' || first.is_ascii_alphabetic() => {}
