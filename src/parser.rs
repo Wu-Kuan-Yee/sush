@@ -14,6 +14,15 @@ pub fn parse(input: &str) -> Result<Script> {
     parser.parse_program()
 }
 
+/// Parse a complete source string, reporting unterminated constructs as
+/// syntax errors instead of requests for continuation input.
+pub fn parse_complete(input: &str) -> Result<Script> {
+    parse(input).map_err(|error| match error {
+        Error::Incomplete(message) => Error::syntax(format!("unexpected end of input: {message}")),
+        other => other,
+    })
+}
+
 /// Parse source that must contain exactly one plain command.
 ///
 /// This is used when restoring function bodies from the state passed to an

@@ -133,7 +133,7 @@ fn run() -> i32 {
             }
         };
         let source = strip_bom(&content);
-        let script = match parser::parse(source) {
+        let script = match parser::parse_complete(source) {
             Ok(script) => script,
             Err(error) => return report_startup_error(&error),
         };
@@ -165,7 +165,7 @@ fn run() -> i32 {
 
     if let Some(source) = command {
         let io = ShellIo::inherit();
-        let script = match parser::parse(&source) {
+        let script = match parser::parse_complete(&source) {
             Ok(script) => script,
             Err(error) => return report_startup_error(&error),
         };
@@ -185,7 +185,7 @@ fn run() -> i32 {
         args_override = Some(positional);
     }
     let source = strip_bom(&source);
-    let script = match parser::parse(source) {
+    let script = match parser::parse_complete(source) {
         Ok(script) => script,
         Err(error) => return report_startup_error(&error),
     };
@@ -405,7 +405,7 @@ fn run_startup_file(shell: &mut Shell, io: &ShellIo) -> Option<i32> {
     let path = shell::rc_path()?;
     let content = fs::read_to_string(&path).ok()?;
     let content = strip_bom(&content);
-    let script = match parser::parse(content) {
+    let script = match parser::parse_complete(content) {
         Ok(script) => script,
         Err(error) => {
             eprintln!("sush: {}: {error}", path.display());

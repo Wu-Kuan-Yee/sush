@@ -224,6 +224,18 @@ impl Shell {
             args.extend(self.expand_word(word.as_str(), WordMode::Normal, io)?);
         }
 
+        if self.options.xtrace && !args.is_empty() {
+            if let Ok(mut stderr) = io.stderr() {
+                let rendered = args
+                    .iter()
+                    .map(|argument| builtins::quote_shell_word(argument))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = writeln!(stderr, "+ {rendered}");
+                let _ = stderr.flush();
+            }
+        }
+
         let resolved = self.resolve_redirections(&command.redirects, io)?;
         if args.is_empty() {
             for (name, value) in assignment_values {

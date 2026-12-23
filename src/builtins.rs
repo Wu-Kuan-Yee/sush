@@ -33,6 +33,7 @@ pub fn dispatch(
         "exit" => builtin_exit(shell, args, io),
         "export" => builtin_export(shell, args, io),
         "history" => builtin_history(shell, args, io),
+        "help" => builtin_help(args, io),
         "jobs" => builtin_jobs(shell, args, io),
         "printf" => builtin_printf(args, io),
         "pwd" => builtin_pwd(io),
@@ -70,6 +71,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "exit"
             | "export"
             | "history"
+            | "help"
             | "jobs"
             | "printf"
             | "pwd"
@@ -619,7 +621,7 @@ fn builtin_eval(shell: &mut Shell, args: &[String], io: &ShellIo) -> Result<i32>
         return Ok(0);
     }
     let source = args.join(" ");
-    let script = parser::parse(&source)?;
+    let script = parser::parse_complete(&source)?;
     shell.run_script_inner(&script, io, true)
 }
 
@@ -637,7 +639,7 @@ fn builtin_source(shell: &mut Shell, name: &str, args: &[String], io: &ShellIo) 
     let content = fs::read_to_string(&path)
         .map_err(|error| Error::message(format!("{name}: {}: {error}", path.display())))?;
     let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
-    let script = parser::parse(content)?;
+    let script = parser::parse_complete(content)?;
     let saved_args = if args.len() > 1 {
         Some(std::mem::replace(&mut shell.args, args[1..].to_vec()))
     } else {
@@ -1789,6 +1791,68 @@ fn write_history(shell: &Shell, count: usize, io: &ShellIo) -> Result<i32> {
     }
     write_stdout(io, &output)?;
     Ok(0)
+}
+
+const BUILTIN_HELP: &[(&str, &str)] = &[
+    (":", "do nothing and return success"),
+    (".", "execute commands from a file in the current shell"),
+    ("[", "evaluate a conditional expression (same as test)"),
+    ("alias", "define or display aliases"),
+    ("break", "leave enclosing loops"),
+    ("cd", "change the working directory"),
+    (
+        "command",
+        "run a command without function lookup, or inspect it",
+    ),
+    ("continue", "start the next iteration of enclosing loops"),
+    ("echo", "write arguments and a newline to standard output"),
+    ("env", "display or modify the environment and run a utility"),
+    ("eval", "parse and execute text in the current shell"),
+    ("exit", "leave the shell with a status"),
+    ("export", "mark variables for export to child processes"),
+    ("false", "return failure"),
+    ("help", "show builtin summaries"),
+    ("history", "display, clear, load, or save command history"),
+    ("jobs", "list background jobs"),
+    ("printf", "format and print arguments"),
+    ("pwd", "print the working directory"),
+    ("read", "read a line and split it into variables"),
+    ("return", "return from a function or sourced file"),
+    ("set", "change shell options or positional parameters"),
+    ("shift", "remove leading positional parameters"),
+    (
+        "source",
+        "execute commands from a file in the current shell",
+    ),
+    ("test", "evaluate a conditional expression"),
+    ("true", "return success"),
+    ("type", "describe how a name would be resolved"),
+    ("unalias", "remove aliases"),
+    ("unset", "remove variables or functions"),
+    ("wait", "wait for background jobs"),
+];
+
+fn builtin_help(args: &[String], io: &ShellIo) -> Result<i32> {
+    let mut output = String::new();
+    let mut status = 0;
+    if args.is_empty() {
+        output.push_str("Sush builtins (use `help NAME` for a summary):\n");
+        for (name, summary) in BUILTIN_HELP {
+            output.push_str(&format!("  {name:<10} {summary}\n"));
+        }
+    } else {
+        for name in args {
+            match BUILTIN_HELP.iter().find(|(builtin, _)| builtin == name) {
+                Some((_, summary)) => output.push_str(&format!("{name}: {summary}\n")),
+                None => {
+                    write_stderr(io, &format!("sush: help: {name}: no such builtin\n"))?;
+                    status = 1;
+                }
+            }
+        }
+    }
+    write_stdout(io, &output)?;
+    Ok(status)
 }
 
 fn write_stderr(io: &ShellIo, text: &str) -> Result<()> {
