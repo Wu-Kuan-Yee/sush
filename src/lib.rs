@@ -8,8 +8,10 @@ pub mod arith;
 pub mod ast;
 pub mod error;
 pub mod glob;
+pub mod io;
 pub mod lexer;
 pub mod parser;
+pub mod platform;
 
 /// The version of this Sush build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
