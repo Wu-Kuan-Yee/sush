@@ -338,6 +338,9 @@ impl<'a> Lexer<'a> {
                 b'"' => self.double_quoted(&mut raw)?,
                 b'\\' => self.backslash(&mut raw)?,
                 b'$' if self.peek(1) == Some(b'\'') => self.ansi_c_quoted(&mut raw)?,
+                b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(&mut raw)?,
+                b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(&mut raw)?,
+                b'`' => self.backtick(&mut raw)?,
                 _ => {
                     raw.push(byte);
                     self.pos += 1;
@@ -369,20 +372,32 @@ impl<'a> Lexer<'a> {
         raw.push(b'"');
         self.pos += 1;
         while let Some(&byte) = self.bytes.get(self.pos) {
-            raw.push(byte);
-            self.pos += 1;
-            if byte == b'\\' {
-                if let Some(&next) = self.bytes.get(self.pos) {
-                    raw.push(next);
+            match byte {
+                b'"' => {
+                    raw.push(b'"');
                     self.pos += 1;
-                } else {
-                    return Err(Error::Incomplete(format!(
-                        "unterminated double quote starting on line {}",
-                        self.line_at(start)
-                    )));
+                    return Ok(());
                 }
-            } else if byte == b'"' {
-                return Ok(());
+                b'\\' => {
+                    raw.push(b'\\');
+                    self.pos += 1;
+                    if let Some(&next) = self.bytes.get(self.pos) {
+                        raw.push(next);
+                        self.pos += 1;
+                    } else {
+                        return Err(Error::Incomplete(format!(
+                            "unterminated double quote starting on line {}",
+                            self.line_at(start)
+                        )));
+                    }
+                }
+                b'`' => self.backtick(raw)?,
+                b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(raw)?,
+                b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(raw)?,
+                _ => {
+                    raw.push(byte);
+                    self.pos += 1;
+                }
             }
         }
         Err(Error::Incomplete(format!(
@@ -416,6 +431,147 @@ impl<'a> Lexer<'a> {
             "unterminated $'...' quote starting on line {}",
             self.line_at(start)
         )))
+    }
+
+    fn dollar_paren(&mut self, raw: &mut Vec<u8>) -> Result<()> {
+        let start = self.pos;
+        raw.extend_from_slice(b"$(");
+        self.pos += 2;
+        let mut depth = 1usize;
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            match byte {
+                b'\'' => self.single_quoted(raw)?,
+                b'"' => self.double_quoted(raw)?,
+                b'\\' => {
+                    raw.push(byte);
+                    self.pos += 1;
+                    if let Some(&next) = self.bytes.get(self.pos) {
+                        raw.push(next);
+                        self.pos += 1;
+                    } else {
+                        return Err(Error::Incomplete(format!(
+                            "unterminated command substitution starting on line {}",
+                            self.line_at(start)
+                        )));
+                    }
+                }
+                b'`' => self.backtick(raw)?,
+                b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(raw)?,
+                b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(raw)?,
+                b'#' if self.at_comment_start() => {
+                    while let Some(&comment_byte) = self.bytes.get(self.pos) {
+                        if comment_byte == b'\n' || comment_byte == b'\r' {
+                            break;
+                        }
+                        raw.push(comment_byte);
+                        self.pos += 1;
+                    }
+                }
+                b'(' => {
+                    depth += 1;
+                    raw.push(byte);
+                    self.pos += 1;
+                }
+                b')' => {
+                    depth -= 1;
+                    raw.push(byte);
+                    self.pos += 1;
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+                _ => {
+                    raw.push(byte);
+                    self.pos += 1;
+                }
+            }
+        }
+        Err(Error::Incomplete(format!(
+            "unterminated command substitution starting on line {}",
+            self.line_at(start)
+        )))
+    }
+
+    fn dollar_brace(&mut self, raw: &mut Vec<u8>) -> Result<()> {
+        let start = self.pos;
+        raw.extend_from_slice(b"${");
+        self.pos += 2;
+        let mut depth = 1usize;
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            match byte {
+                b'\'' => self.single_quoted(raw)?,
+                b'"' => self.double_quoted(raw)?,
+                b'\\' => {
+                    raw.push(byte);
+                    self.pos += 1;
+                    if let Some(&next) = self.bytes.get(self.pos) {
+                        raw.push(next);
+                        self.pos += 1;
+                    } else {
+                        return Err(Error::Incomplete(format!(
+                            "unterminated parameter expansion starting on line {}",
+                            self.line_at(start)
+                        )));
+                    }
+                }
+                b'`' => self.backtick(raw)?,
+                b'$' if self.peek(1) == Some(b'(') => self.dollar_paren(raw)?,
+                b'$' if self.peek(1) == Some(b'{') => self.dollar_brace(raw)?,
+                b'}' => {
+                    depth -= 1;
+                    raw.push(byte);
+                    self.pos += 1;
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+                _ => {
+                    raw.push(byte);
+                    self.pos += 1;
+                }
+            }
+        }
+        Err(Error::Incomplete(format!(
+            "unterminated parameter expansion starting on line {}",
+            self.line_at(start)
+        )))
+    }
+
+    fn backtick(&mut self, raw: &mut Vec<u8>) -> Result<()> {
+        let start = self.pos;
+        raw.push(b'`');
+        self.pos += 1;
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            raw.push(byte);
+            self.pos += 1;
+            if byte == b'\\' {
+                if let Some(&next) = self.bytes.get(self.pos) {
+                    raw.push(next);
+                    self.pos += 1;
+                } else {
+                    return Err(Error::Incomplete(format!(
+                        "unterminated backtick substitution starting on line {}",
+                        self.line_at(start)
+                    )));
+                }
+            } else if byte == b'`' {
+                return Ok(());
+            }
+        }
+        Err(Error::Incomplete(format!(
+            "unterminated backtick substitution starting on line {}",
+            self.line_at(start)
+        )))
+    }
+
+    fn at_comment_start(&self) -> bool {
+        if self.pos == 0 {
+            return true;
+        }
+        matches!(
+            self.bytes[self.pos - 1],
+            b' ' | b'\t' | b'\n' | b'\r' | b';' | b'|' | b'&' | b'(' | b')'
+        )
     }
 
     fn backslash(&mut self, raw: &mut Vec<u8>) -> Result<()> {
@@ -620,11 +776,63 @@ mod tests {
     }
 
     #[test]
+    fn keeps_command_substitution_inside_one_word() {
+        assert_eq!(
+            words("echo $(printf '%s\\n' \"a b\") done"),
+            vec!["echo", "$(printf '%s\\n' \"a b\")", "done"]
+        );
+        assert_eq!(
+            words("echo \"$(echo \"hi\")\""),
+            vec!["echo", "\"$(echo \"hi\")\""]
+        );
+        assert_eq!(
+            words("echo $(echo $(date))"),
+            vec!["echo", "$(echo $(date))"]
+        );
+    }
+
+    #[test]
+    fn keeps_parameter_expansion_inside_one_word() {
+        assert_eq!(
+            words("echo ${name:-a b} ${other:-${nested}}"),
+            vec!["echo", "${name:-a b}", "${other:-${nested}}"]
+        );
+        assert_eq!(
+            words("echo \"${name:-a b}\""),
+            vec!["echo", "\"${name:-a b}\""]
+        );
+    }
+
+    #[test]
+    fn handles_arithmetic_and_backtick_words() {
+        assert_eq!(
+            words("echo $((1 + (2 * 3)))"),
+            vec!["echo", "$((1 + (2 * 3)))"]
+        );
+        assert_eq!(
+            words("echo `printf '%s' \"a b\"` done"),
+            vec!["echo", "`printf '%s' \"a b\"`", "done"]
+        );
+        assert_eq!(words("echo \"`date`\""), vec!["echo", "\"`date`\""]);
+    }
+
+    #[test]
+    fn ignores_parentheses_in_substitution_comments() {
+        assert_eq!(
+            words("echo $(echo hi # )\n)"),
+            vec!["echo", "$(echo hi # )\n)"]
+        );
+    }
+
+    #[test]
     fn reports_incomplete_quotes() {
         assert!(matches!(lex("echo 'abc"), Err(Error::Incomplete(_))));
         assert!(matches!(lex("echo \"abc"), Err(Error::Incomplete(_))));
         assert!(matches!(lex("echo \\"), Err(Error::Incomplete(_))));
         assert!(matches!(lex("echo $'abc"), Err(Error::Incomplete(_))));
+        assert!(matches!(lex("echo $(echo hi"), Err(Error::Incomplete(_))));
+        assert!(matches!(lex("echo ${name"), Err(Error::Incomplete(_))));
+        assert!(matches!(lex("echo `date"), Err(Error::Incomplete(_))));
     }
 
     #[test]
