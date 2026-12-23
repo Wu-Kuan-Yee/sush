@@ -1,9 +1,9 @@
 # Sush
 
-Sush is a compact, cross-platform shell written in Rust. It uses only the Rust
-standard library and a small operating-system boundary, so the same command
-language runs on Windows, macOS, Linux, the BSDs, Solaris-family systems,
-HarmonyOS NEXT, and other Rust-supported Unix-like systems.
+Sush is a compact, cross-platform shell written in Rust. It has a small
+dependency footprint and a narrow operating-system boundary, so the same
+command language runs on Windows, macOS, Linux, the BSDs, Solaris-family
+systems, HarmonyOS NEXT, and other Rust-supported Unix-like systems.
 
 ```sh
 cargo build --release
@@ -12,15 +12,16 @@ cargo build --release
 
 ## Highlights
 
-- No third-party crates: the implementation depends only on `std` plus small
-  `cfg(unix)` and `cfg(windows)` shims.
+- Small footprint: only `unicode-width` for terminal cell widths and `libc`
+  for Unix terminal control, plus small `cfg(unix)` and `cfg(windows)` shims.
 - POSIX-style command language: quoting, parameters, command substitution,
   arithmetic, field splitting, pathname expansion, pipelines, redirections,
   functions, aliases, and structured control flow.
 - Real process pipelines with stdout connected between stages and stderr under
   shell redirection control.
-- Portable interactive mode with a startup file, persistent history, interrupt
-  handling, and background jobs.
+- Portable interactive mode with a startup file, persistent history, a built-in
+  line editor (cursor movement, word movement, history keys, and Tab
+  completion), interrupt handling, and background jobs.
 - No architecture-specific code. The target matrix covers x86, x86-64, Armv7,
   AArch64, LoongArch64, RISC-V 64, PowerPC64, S390x, and SPARC64.
 
@@ -49,8 +50,9 @@ nightly toolchain and `-Z build-std`; see [docs/portability.md](docs/portability
 
 ## Building and testing
 
-The minimum supported Rust version is 1.74. The project has no third-party
-dependencies, so a normal Rust toolchain with its system linker is sufficient.
+The minimum supported Rust version is 1.74. The dependencies are small and
+obtainable from crates.io, so a normal Rust toolchain with its system linker is
+sufficient.
 
 ```sh
 cargo build --release
@@ -245,10 +247,10 @@ In interactive mode, Sush optionally reads an rc file and loads history.
 - History is written line by line when an interactive session ends. The
   `history` builtin displays entries; `history -c` clears, `history -w` writes,
   and `history -r` reloads.
-- Line editing is provided by the terminal's canonical mode. Sush does not
-  implement readline-style cursor movement, in-line editing bindings, or history
-  expansion (`!!`); the `history` builtin and persisted file are the supported
-  history interface.
+- Terminals get a built-in line editor with cursor movement, word movement,
+  history navigation, and Tab completion; see
+  [Interactive line editing and completion](#interactive-line-editing-and-completion).
+  History expansion (`!!`) is not implemented.
 - Non-interactive shells, scripts, pipeline stages, and command substitutions do
   not read the rc file.
 
@@ -256,15 +258,59 @@ Sush uses `SUSH_ARG0`, `SUSH_ARGS`, `SUSH_FUNCTIONS`, `SUSH_ALIASES`,
 `SUSH_PRIVATE_VARS`, `SUSH_OPTIONS`, and `SUSH_STATUS` internally when launching
 its own child shells. These names are reserved for that mechanism.
 
+## Interactive line editing and completion
+
+When standard input and standard output are both terminals, Sush switches the
+terminal into character-at-a-time input while a command line is being edited.
+It draws the prompt, cursor, and edited line itself, restores the terminal
+before a command runs, and falls back to plain line-at-a-time input when input
+is piped or output is redirected.
+
+| Keys | Action |
+| --- | --- |
+| Left, Right, Ctrl-B, Ctrl-F | Move the cursor one character. |
+| Home, End, Ctrl-A, Ctrl-E | Move to the start or end of the line. |
+| Ctrl-Left, Ctrl-Right, Alt-Left, Alt-Right, Alt-B, Alt-F | Move by shell word. |
+| Up, Down, Ctrl-P, Ctrl-N | Browse history one entry. |
+| PageUp, PageDown | Jump five history entries. |
+| Backspace, Delete | Delete the character before or under the cursor. |
+| Ctrl-W, Alt-Backspace | Delete the previous word. |
+| Ctrl-U, Ctrl-K | Delete from the cursor to the start or end of the line. |
+| Ctrl-Y | Insert the most recently deleted text. |
+| Ctrl-L | Clear the screen and redraw the prompt. |
+| Ctrl-C | Cancel the current line and return status 130. |
+| Ctrl-D | Delete under the cursor, or leave the shell on an empty line. |
+| Tab | Complete commands and pathnames. |
+
+Tab completion is context-sensitive. At a command position it completes
+builtins, aliases, functions, and executables found through `PATH`; for command
+arguments it completes files and directories, with directories shown using a
+trailing `/`. Tilde prefixes are expanded for unquoted paths, spaces and shell
+metacharacters are escaped in unquoted completions, and paths that are already
+inside single or double quotes are completed without breaking the quoting.
+If several matches share a common prefix, the first Tab extends that prefix;
+another Tab displays the candidates. Hidden entries are included only when the
+typed prefix starts with a dot.
+
+The editor accounts for Unicode display widths and switches to a horizontally
+scrolled single-line view when a prompt and line no longer fit the terminal.
+Line editing and completion require a terminal that supports the ANSI/VT key
+sequences; terminals supported by Windows 10 and later in virtual-terminal
+mode qualify. Older Windows consoles, redirected streams, and other platforms
+without a supported terminal mode use the plain reader.
+
 ## Portability notes
 
-- The implementation is standard-library-only apart from `src/platform.rs`,
-  which contains the descriptor-duplication and interrupt-handling shims for
-  Unix and Windows. See [docs/portability.md](docs/portability.md) for the full
-  boundary description and build recipes for Tier 3 Unix targets.
-- Unix targets use `dup`, `signal`/`siginterrupt`, and `setpgid`; Windows uses
-  `DuplicateHandle`, `SetConsoleCtrlHandler`, and process-group creation flags.
-  No architecture-specific code is present.
+- The implementation uses the standard library plus `unicode-width` for cell
+  widths and `libc` for Unix terminal modes. Platform shims in
+  `src/platform.rs` cover descriptor duplication, interrupt handling, raw
+  terminal modes, and terminal width. See
+  [docs/portability.md](docs/portability.md) for the full boundary description
+  and build recipes for Tier 3 Unix targets.
+- Unix targets use `dup`, `signal`/`siginterrupt`, `setpgid`, `termios`, and
+  `ioctl`; Windows uses `DuplicateHandle`, `SetConsoleCtrlHandler`, process
+  group creation flags, and console mode APIs. No architecture-specific code is
+  present.
 - Inline comments, shebang lines, UTF-8 BOMs, CRLF/LF/CR input, and native path
   separators are handled where appropriate.
 - On Windows, native backslash paths should be quoted or written with forward
@@ -285,6 +331,11 @@ does not implement every feature of Bash, ksh, or zsh. Notable gaps:
   `getopts`, or `exec`.
 - No interactive job control: background jobs, `jobs`, and `wait` exist, but
   `fg`, `bg`, and job suspension/resumption do not.
+- The built-in line editor supports the common keys listed above, but it is not
+  a complete readline implementation: there is no incremental reverse search
+  (Ctrl-R), undo, vi mode, or configurable key binding. Tab completes names and
+  paths, not shell variables or command options. History expansion (`!!`) is
+  not supported.
 - `printf` does not support dynamic `*` width/precision or time conversions.
 - `test` covers common operators but not every historical extension.
 - OpenBSD, DragonFly BSD, Haiku, AIX, and other Tier 3 systems require a locally
@@ -300,9 +351,10 @@ The crate is organized into small modules:
 | --- | --- |
 | `lexer`, `ast`, `parser` | Tokenization, syntax tree, and recursive-descent grammar. |
 | `expand`, `glob`, `arith` | Quoting and word expansion, pathname patterns, and integer arithmetic. |
-| `io`, `platform` | Portable standard streams, redirections, and the small OS boundary. |
+| `io`, `platform` | Portable standard streams, redirections, raw terminal modes, and the small OS boundary. |
 | `shell`, `executor` | State, variables, functions, aliases, command execution, pipelines, and jobs. |
 | `builtins` | Shell builtins. |
+| `lineedit` | Interactive key decoding, line editing, history browsing, and completion. |
 | `main` | Command-line parsing, script/STDIN drivers, and the interactive loop. |
 
 Before committing, run:
@@ -314,9 +366,10 @@ cargo test --locked --all-targets
 
 The CI workflow runs those checks on Linux, macOS, and Windows, verifies the
 1.74 minimum supported Rust version, and cross-checks the target list above. The
-unit tests cover lexing, parsing, expansion, arithmetic, globbing, and builtin
-helpers; end-to-end tests in `tests/cli.rs` drive the compiled shell through
-scripts, pipelines, redirections, interactive mode, jobs, and error paths.
+unit tests cover lexing, parsing, expansion, arithmetic, globbing, builtin
+helpers, key decoding, line editing, history browsing, and completion;
+end-to-end tests in `tests/cli.rs` drive the compiled shell through scripts,
+pipelines, redirections, interactive mode, jobs, and error paths.
 
 ## License
 

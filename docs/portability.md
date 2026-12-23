@@ -3,7 +3,9 @@
 Sush is designed so that its command language and behavior do not depend on the
 host architecture or on a particular Unix vendor. The implementation uses the
 Rust standard library for files, processes, pipes, environment variables, and
-Unicode. Only a small operating-system boundary needs direct FFI.
+Unicode. It uses two small crates: `unicode-width` for terminal cell widths and
+`libc` for Unix terminal control. Only a small operating-system boundary needs
+direct FFI.
 
 ## No architecture-specific code
 
@@ -19,7 +21,8 @@ RISC-V 64, PowerPC64 (both endiannesses), S390x, and SPARC64.
 
 ## Operating-system boundary
 
-The platform-dependent code is concentrated in two small areas:
+The platform-dependent code is concentrated in `src/platform.rs` and the
+platform branches of the line editor:
 
 | Area | Unix (`cfg(unix)`) | Windows (`cfg(windows)`) |
 | --- | --- | --- |
@@ -27,6 +30,9 @@ The platform-dependent code is concentrated in two small areas:
 | Interrupt handling | `signal`, `siginterrupt` for `SIGINT` and `SIGQUIT` | `SetConsoleCtrlHandler` |
 | Background job isolation | `setpgid` before `exec` | `CREATE_NEW_PROCESS_GROUP` |
 | Program lookup | `PATH` search and executable permission bits | `PATH` + `PATHEXT` search |
+| Raw terminal mode for line editing | `libc` `tcgetattr`/`tcsetattr` with termios flags | `GetConsoleMode` + `SetConsoleMode`, adding virtual-terminal input |
+| Terminal width | `libc` `ioctl(TIOCGWINSZ)` | `GetConsoleScreenBufferInfo` |
+| Direct input while editing | `libc` `read` on standard input | `ReadFile` on the console input handle |
 | Process creation, pipes, standard handles | Rust standard library | Rust standard library |
 | Terminal detection | Rust standard library | Rust standard library |
 | Filesystem, Unicode, environment | Rust standard library | Rust standard library |
@@ -36,6 +42,14 @@ so native separators are produced in results. Globbing is case-insensitive on
 Windows and case-sensitive elsewhere. Windows supports both `/` and `\` in
 resolved paths, and standard library process launching handles executable and
 batch/cmd resolution.
+
+The interactive line editor requires a terminal that delivers ANSI/VT key
+sequences and accepts ANSI cursor movement. On Windows this means enabling
+`ENABLE_VIRTUAL_TERMINAL_INPUT` and `ENABLE_VIRTUAL_TERMINAL_PROCESSING`; if
+the console rejects either mode, Sush falls back to plain line input. On Unix
+the editor uses the terminal's termios interface, with no assumption about the
+architecture-specific layout of `struct termios` because `libc` provides the
+per-target definition.
 
 On Windows, native paths containing backslashes must be quoted or written with
 forward slashes, because unquoted backslashes follow the same escaping rules as
