@@ -1,0 +1,49 @@
+# Build output
+/target/
+/cross/
+**/*.rs.bk
+*.pdb
+*.dSYM/
+*.dSYM.zip
+
+# Cargo development and profiling artifacts
+*.profraw
+*.profdata
+*.gcda
+*.gcno
+lcov.info
+cargo-timing*.html
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+\#*\#
+.#*
+
+# Operating-system metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+.Spotlight-V100/
+.Trashes/
+
+# Local environment overrides and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Temporary files and local toolchains
+/tmp/
+*.tmp
+*.bak
+/rust/

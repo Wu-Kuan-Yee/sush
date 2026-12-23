@@ -1,0 +1,23 @@
+[package]
+name = "sush"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "A compact, portable shell for every desktop and server platform"
+license = "MIT"
+authors = ["gywu <wugy1999@gmail.com>"]
+keywords = ["shell", "cli", "cross-platform", "terminal"]
+categories = ["command-line-utilities", "os"]
+
+[lib]
+name = "sush"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sush"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
