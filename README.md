@@ -208,6 +208,7 @@ done
 | `-u` | `nounset` | Treat expansion of an unset parameter as an error. `${name:-word}` and other defaulting forms remain usable. |
 | `-x` | `xtrace` | Write expansions to standard error before execution, prefixed with `+ `. |
 | `-o pipefail` | `pipefail` | Use the rightmost non-zero pipeline stage status. |
+| `-o completion-ignore-case` | `completion-ignore-case` | Match Tab completion candidates without case sensitivity. It defaults to off on Unix-like systems and on for Windows. `set completion-ignore-case on` and `set completion-ignore-case off` are accepted as a shorthand. |
 
 `set` with no operands prints shell variables. `set -- value...` replaces the
 positional parameters. `shift [n]` removes leading positional parameters.
@@ -292,6 +293,16 @@ If several matches share a common prefix, the first Tab extends that prefix;
 another Tab displays the candidates. Hidden entries are included only when the
 typed prefix starts with a dot.
 
+Completion matching is case-sensitive on Unix-like systems and case-insensitive
+on Windows by default. Set the `completion-ignore-case` option in the startup
+file or interactively to change this:
+
+```sh
+set completion-ignore-case on
+set -o completion-ignore-case
+set +o completion-ignore-case
+```
+
 The editor accounts for Unicode display widths and switches to a horizontally
 scrolled single-line view when a prompt and line no longer fit the terminal.
 Line editing and completion require a terminal that supports the ANSI/VT key
@@ -335,7 +346,8 @@ does not implement every feature of Bash, ksh, or zsh. Notable gaps:
   a complete readline implementation: there is no incremental reverse search
   (Ctrl-R), undo, vi mode, or configurable key binding. Tab completes names and
   paths, not shell variables or command options. History expansion (`!!`) is
-  not supported.
+  not supported. GNU Readline `inputrc` files are not read; completion case
+  sensitivity is controlled by the shell option described above.
 - `printf` does not support dynamic `*` width/precision or time conversions.
 - `test` covers common operators but not every historical extension.
 - OpenBSD, DragonFly BSD, Haiku, AIX, and other Tier 3 systems require a locally
