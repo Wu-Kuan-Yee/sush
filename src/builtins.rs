@@ -359,6 +359,25 @@ fn builtin_set(shell: &mut Shell, args: &[String], io: &ShellIo) -> Result<i32> 
             positional = Some(args[index + 1..].to_vec());
             break;
         }
+        if argument == "completion-ignore-case" {
+            let Some(value) = args.get(index + 1) else {
+                return Err(Error::message(
+                    "set: `completion-ignore-case` requires `on` or `off`",
+                ));
+            };
+            let enable = match value.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => {
+                    return Err(Error::message(
+                        "set: `completion-ignore-case` requires `on` or `off`",
+                    ))
+                }
+            };
+            shell.options.completion_ignore_case = enable;
+            index += 2;
+            continue;
+        }
         if argument.len() > 1 && (argument.starts_with('-') || argument.starts_with('+')) {
             let enable = argument.starts_with('-');
             let mut offset = 1;
@@ -401,6 +420,7 @@ fn set_named_option(shell: &mut Shell, name: &str, enable: bool) -> Result<()> {
         "nounset" => shell.options.nounset = enable,
         "xtrace" => shell.options.xtrace = enable,
         "pipefail" => shell.options.pipefail = enable,
+        "completion-ignore-case" => shell.options.completion_ignore_case = enable,
         other => {
             return Err(Error::message(format!(
                 "set: `{other}` is not a supported option"
@@ -2034,5 +2054,25 @@ mod tests {
         assert!(test_expression(&values(&["(", "a", "=", "a", ")"])).unwrap());
         assert!(test_expression(&values(&["3", "-gt", "2"])).unwrap());
         assert!(test_expression(&values(&["3", "-eq", "x"])).is_err());
+    }
+
+    #[test]
+    fn parses_completion_ignore_case_option() {
+        let mut shell = Shell::new(false, None, None).unwrap();
+        let io = ShellIo::inherit();
+        builtin_set(&mut shell, &values(&["completion-ignore-case", "on"]), &io).unwrap();
+        assert!(shell.options.completion_ignore_case);
+        builtin_set(&mut shell, &values(&["completion-ignore-case", "off"]), &io).unwrap();
+        assert!(!shell.options.completion_ignore_case);
+        builtin_set(&mut shell, &values(&["-o", "completion-ignore-case"]), &io).unwrap();
+        assert!(shell.options.completion_ignore_case);
+        builtin_set(&mut shell, &values(&["+o", "completion-ignore-case"]), &io).unwrap();
+        assert!(!shell.options.completion_ignore_case);
+        assert!(builtin_set(
+            &mut shell,
+            &values(&["completion-ignore-case", "maybe"]),
+            &io,
+        )
+        .is_err());
     }
 }

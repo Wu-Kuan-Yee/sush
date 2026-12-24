@@ -50,7 +50,7 @@ pub struct Function {
 }
 
 /// Optional shell behavior flags controlled by `set`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Exit after a failing command.
     pub errexit: bool,
@@ -60,6 +60,20 @@ pub struct Options {
     pub xtrace: bool,
     /// Use the rightmost non-zero pipeline status.
     pub pipefail: bool,
+    /// Match completion candidates without regard to case.
+    pub completion_ignore_case: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            errexit: false,
+            nounset: false,
+            xtrace: false,
+            pipefail: false,
+            completion_ignore_case: cfg!(windows),
+        }
+    }
 }
 
 impl Options {
@@ -77,6 +91,11 @@ impl Options {
         if self.pipefail {
             encoded.push('p');
         }
+        encoded.push(if self.completion_ignore_case {
+            'i'
+        } else {
+            'I'
+        });
         encoded
     }
 
@@ -88,6 +107,8 @@ impl Options {
                 'u' => options.nounset = true,
                 'x' => options.xtrace = true,
                 'p' => options.pipefail = true,
+                'i' => options.completion_ignore_case = true,
+                'I' => options.completion_ignore_case = false,
                 _ => {}
             }
         }

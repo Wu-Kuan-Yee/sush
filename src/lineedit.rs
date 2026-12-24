@@ -388,9 +388,10 @@ impl<'a> Editor<'a> {
         if let Some(commands) = &self.path_commands {
             names.extend(commands.iter().cloned());
         }
+        let ignore_case = self.shell.options.completion_ignore_case;
         names
             .into_iter()
-            .filter(|name| prefix_matches(name, base))
+            .filter(|name| prefix_matches(name, base, ignore_case))
             .map(|raw| Candidate { raw, is_dir: false })
             .collect()
     }
@@ -445,7 +446,9 @@ impl<'a> Editor<'a> {
         };
         let mut candidates = match kind {
             CompletionKind::Command => self.command_candidates(&base),
-            CompletionKind::File => path_candidates(&base, quote),
+            CompletionKind::File => {
+                path_candidates(&base, quote, self.shell.options.completion_ignore_case)
+            }
         };
         candidates.sort_by(|left, right| left.raw.cmp(&right.raw));
         candidates.dedup_by(|left, right| left.raw == right.raw);
@@ -547,8 +550,8 @@ fn decode_double(token: &str) -> Option<String> {
     Some(decoded)
 }
 
-fn prefix_matches(name: &str, base: &str) -> bool {
-    if cfg!(windows) {
+fn prefix_matches(name: &str, base: &str, ignore_case: bool) -> bool {
+    if ignore_case {
         name.to_lowercase().starts_with(&base.to_lowercase())
     } else {
         name.starts_with(base)
@@ -631,7 +634,7 @@ struct PathSpec {
     base_name: String,
 }
 
-fn path_candidates(base: &str, quote: QuoteState) -> Vec<Candidate> {
+fn path_candidates(base: &str, quote: QuoteState, ignore_case: bool) -> Vec<Candidate> {
     let Some(spec) = path_spec(base, quote) else {
         return Vec::new();
     };
@@ -644,7 +647,7 @@ fn path_candidates(base: &str, quote: QuoteState) -> Vec<Candidate> {
         if name.starts_with('.') && !spec.base_name.starts_with('.') {
             continue;
         }
-        if !prefix_matches(&name, &spec.base_name) {
+        if !prefix_matches(&name, &spec.base_name, ignore_case) {
             continue;
         }
         let is_dir = entry.path().is_dir();
@@ -1249,6 +1252,39 @@ mod tests {
             outcome,
             LineOutcome::Line("sushcompletiontest ".to_string())
         );
+    }
+
+    #[test]
+    fn honors_completion_ignore_case() {
+        let mut shell = new_shell();
+        shell
+            .aliases
+            .insert("SushCaseModeZZ".to_string(), "echo".to_string());
+        shell.options.completion_ignore_case = false;
+        let mut editor = Editor::new(&shell, false);
+        let mut output = Vec::new();
+        let outcome = editor
+            .run(
+                "$ ",
+                &mut Cursor::new(b"sushcasemodezz\t\r".to_vec()),
+                &mut output,
+                80,
+            )
+            .unwrap();
+        assert_eq!(outcome, LineOutcome::Line("sushcasemodezz".to_string()));
+
+        shell.options.completion_ignore_case = true;
+        let mut editor = Editor::new(&shell, false);
+        let mut output = Vec::new();
+        let outcome = editor
+            .run(
+                "$ ",
+                &mut Cursor::new(b"sushcasemodezz\t\r".to_vec()),
+                &mut output,
+                80,
+            )
+            .unwrap();
+        assert_eq!(outcome, LineOutcome::Line("SushCaseModeZZ ".to_string()));
     }
 
     #[test]
